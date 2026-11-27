@@ -10,6 +10,7 @@ import seaborn as sns
 from feature_extraction import extract_features, verify_features
 from db_operations import fetch_items, add_new_document
 from openai_api import get_json_response
+import vollmacht
 
 
 DB = "autohalle"
@@ -66,7 +67,7 @@ def main():
     st.image("autohalle-titelbild.png")
 
     # Add tabs for different functionalities
-    tab1, tab2, tab3 = st.tabs(["Textgenerator", "Merkmalsextraktor", "Analyse"])
+    tab1, tab2, tab3, tab4 = st.tabs(["Textgenerator", "Merkmalsextraktor", "Analyse", "Abholvollmacht"])
     
     ###############################################################################################
     # Text generation tab
@@ -288,6 +289,95 @@ def main():
         else:
             st.warning("No items found in the MongoDB collection.")
             print("No items found in the MongoDB collection.")
+
+
+    ###############################################################################################
+    # Abholvollmacht tab
+
+    with tab4:
+        render_vollmacht_tab()
+
+
+def render_vollmacht_tab():
+    st.title("Abholvollmacht aus Freigabe erstellen")
+    st.write("Freigabe als PDF hochladen, die KI liest die Fahrzeug- und Abholdaten aus. "
+             "Nach Prüfung wird die Vollmacht ausgefüllt, unterschrieben und kann heruntergeladen werden.")
+
+    freigabe = st.file_uploader("Freigabe (PDF)", type=["pdf"], key="vm_freigabe")
+    signatur = st.file_uploader("Unterschrift (PNG)", type=["png"], key="vm_signatur")
+
+    if freigabe is None:
+        st.session_state.pop("vm_source", None)
+        return
+
+    # Neue Freigabe -> alte Ergebnisse verwerfen
+    source_id = f"{freigabe.name}-{freigabe.size}"
+    if st.session_state.get("vm_source") != source_id:
+        st.session_state["vm_source"] = source_id
+        st.session_state["vm_extracted"] = False
+        st.session_state.pop("vm_pdf", None)
+        st.session_state["vm_nummer"] = vollmacht.parse_internal_number(freigabe.name) or ""
+
+    if st.button("Daten auslesen"):
+        with st.spinner("Lese Freigabe aus..."):
+            try:
+                data, used_vision = vollmacht.extract_vollmacht_data(
+                    freigabe.getvalue(), get_json_response, st.secrets['openai']['key'], OPENAI_MODEL_EXTRACTION)
+            except Exception as e:
+                st.error(f"Auslesen fehlgeschlagen: {e}")
+                return
+        for key, value in data.items():
+            st.session_state[f"vm_{key}"] = value
+        st.session_state["vm_extracted"] = True
+        st.session_state.pop("vm_pdf", None)
+        if used_vision:
+            st.info("Kein Text in der PDF gefunden – Daten wurden per Bilderkennung ausgelesen.")
+
+    if not st.session_state.get("vm_extracted"):
+        return
+
+    st.header("Daten prüfen")
+    col1, col2 = st.columns([1, 3])
+    nummer = col1.text_input("Interne Nr.*", key="vm_nummer")
+    hersteller_typ = col2.text_input("Hersteller & Typ", key="vm_hersteller_typ")
+    farbe = st.text_input("Farbe (optional)", key="vm_farbe")
+    fin = st.text_input("Fahrzeug-Ident-Nr.", key="vm_fin")
+    st.subheader("Abholadresse")
+    firma = st.text_input("Firmenname", key="vm_abhol_firma")
+    strasse = st.text_input("Straße & Nr.", key="vm_abhol_strasse")
+    plz_ort = st.text_input("PLZ & Ort", key="vm_abhol_plz_ort")
+    speditionen = vollmacht.list_speditionen()
+    default_idx = speditionen.index(vollmacht.DEFAULT_SPEDITION) if vollmacht.DEFAULT_SPEDITION in speditionen else 0
+    spedition = st.selectbox("Spedition", speditionen, index=default_idx, key="vm_spedition")
+    datum = st.date_input("Datum", value=datetime.now().date(), format="DD.MM.YYYY", key="vm_datum")
+
+    fin_clean = fin.replace(" ", "").upper()
+    if fin_clean and len(fin_clean) != 17:
+        st.warning(f"Die FIN hat {len(fin_clean)} statt 17 Zeichen – bitte prüfen.")
+
+    if st.button("Vollmacht erstellen"):
+        if not nummer.strip():
+            st.error("Bitte die interne Nr. eintragen.")
+        elif signatur is None:
+            st.error("Bitte eine Unterschrift (PNG) hochladen.")
+        else:
+            st.session_state["vm_pdf"] = vollmacht.build_vollmacht(
+                hersteller_typ=vollmacht.format_hersteller_typ(nummer, hersteller_typ, farbe),
+                fin=fin_clean,
+                firma=firma.strip(),
+                strasse=strasse.strip(),
+                plz_ort=plz_ort.strip(),
+                spedition=spedition,
+                datum=datum.strftime("%d.%m.%Y"),
+                signature_bytes=signatur.getvalue(),
+            )
+            st.session_state["vm_pdf_name"] = f"{nummer.strip()} - Abholvollmacht.pdf"
+
+    if "vm_pdf" in st.session_state:
+        st.header("Vorschau")
+        st.image(vollmacht.render_preview(st.session_state["vm_pdf"]))
+        st.download_button("Vollmacht herunterladen", data=st.session_state["vm_pdf"],
+                           file_name=st.session_state["vm_pdf_name"], mime="application/pdf")
 
 
 

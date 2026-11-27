@@ -16,6 +16,13 @@ A Streamlit web application that leverages MongoDB and LLMs to generate descript
 - Verify that all features from the text are extracted and displayed
 - Save extracted features to MongoDB, linked to car descriptions
 
+### Abholvollmacht
+- Upload a vehicle release (Freigabe) as PDF; GPT-4o extracts vehicle and pickup data (vision fallback for scanned PDFs)
+- Internal number is taken from the file name (e.g. `1850 - Freigabe.pdf`), color is optional
+- Review/edit the extracted data, choose the carrier (Spedition) and date
+- Upload a signature (PNG, white background is made transparent) and download the filled, flattened Vollmacht
+- Template: `templates/Abholvollmacht_vorlage.pdf`; nothing is stored
+
 ## Setup
 
 ### Prerequisites

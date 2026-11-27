@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime
 from openai import OpenAI
 
@@ -26,15 +27,24 @@ def get_response(message, save_chat, api_key, model="gpt-3.5-turbo"):
     return chat_response.choices[0].message.content
 
 
-def get_json_response(message, save_chat, api_key, model="gpt-4o", expect_json=True):
+def get_json_response(message, save_chat, api_key, model="gpt-4o", expect_json=True, images=None):
 
     if model not in ["gpt-4o", "gpt-4-turbo"]:
         raise ValueError("Unsupported model. Please use 'gpt-4o' or 'gpt-4-turbo'.")
 
     client = OpenAI(api_key=api_key)
 
+    content = message
+    if images:
+        # Vision: PNG-Bytes als Data-URLs mitschicken
+        content = [{"type": "text", "text": message}] + [
+            {"type": "image_url",
+             "image_url": {"url": "data:image/png;base64," + base64.b64encode(img).decode()}}
+            for img in images
+        ]
+
     messages = [
-        {"role": "user", "content": message}
+        {"role": "user", "content": content}
     ]
 
     # Use response_format="json" if JSON output is expected (only supported by GPT-4-turbo or GPT-4o)
