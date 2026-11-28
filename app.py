@@ -316,7 +316,6 @@ def render_vollmacht_tab():
         st.session_state["vm_source"] = source_id
         st.session_state["vm_extracted"] = False
         st.session_state.pop("vm_pdf", None)
-        st.session_state["vm_nummer"] = vollmacht.parse_internal_number(freigabe.name) or ""
 
     if st.button("Daten auslesen"):
         with st.spinner("Lese Freigabe aus..."):
@@ -328,6 +327,8 @@ def render_vollmacht_tab():
                 return
         for key, value in data.items():
             st.session_state[f"vm_{key}"] = value
+        # Erst hier setzen: Streamlit verwirft Werte von Widgets, die in einem Lauf nicht angezeigt wurden
+        st.session_state["vm_nummer"] = vollmacht.parse_internal_number(freigabe.name) or ""
         st.session_state["vm_extracted"] = True
         st.session_state.pop("vm_pdf", None)
         if used_vision:

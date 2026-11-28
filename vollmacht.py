@@ -64,8 +64,10 @@ def render_preview(pdf_bytes, dpi=100):
 
 
 def parse_internal_number(filename):
-    """'1850 - Freigabe.pdf' -> '1850'; ohne führende Nummer -> None."""
-    match = re.match(r"\s*(\d+)", os.path.basename(filename or ""))
+    """Interne Nr. aus dem Dateinamen: führende Zahl ('1850 - Freigabe.pdf'),
+    sonst erste alleinstehende 3-5-stellige Zahl ('Freigabe_1850.pdf'); sonst None."""
+    name = os.path.splitext(os.path.basename(filename or ""))[0]
+    match = re.match(r"\s*(\d+)", name) or re.search(r"(?<!\d)(\d{3,5})(?!\d)", name)
     return match.group(1) if match else None
 
 
@@ -102,11 +104,19 @@ def list_speditionen():
     return [DEFAULT_SPEDITION]
 
 
-def _signature_mask(pix):
-    """Weißer Hintergrund -> transparent (Graustufen invertiert als Soft-Mask)."""
+def _signature_pixmap(signature_bytes):
+    """Unterschrift als RGBA-Pixmap; ohne Transparenz wird weißer Hintergrund transparent."""
+    pix = pymupdf.Pixmap(signature_bytes)
+    if pix.alpha:
+        return pix
+    if pix.n != 3:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    # Alpha = invertierte Helligkeit: dunkle Tinte deckend, weißes Papier transparent
     gray = pymupdf.Pixmap(pymupdf.csGRAY, pix)
     gray.invert_irect()
-    return gray.tobytes("png")
+    rgba = pymupdf.Pixmap(pix, 1)
+    rgba.set_alpha(gray.samples)
+    return rgba
 
 
 def build_vollmacht(hersteller_typ, fin, firma, strasse, plz_ort, spedition, datum, signature_bytes):
@@ -127,11 +137,7 @@ def build_vollmacht(hersteller_typ, fin, firma, strasse, plz_ort, spedition, dat
                 widget.field_value = values[widget.field_name]
                 widget.update()
 
-        pix = pymupdf.Pixmap(signature_bytes)
-        if pix.alpha:
-            page.insert_image(SIGNATURE_RECT, stream=signature_bytes, keep_proportion=True)
-        else:
-            page.insert_image(SIGNATURE_RECT, stream=signature_bytes, mask=_signature_mask(pix), keep_proportion=True)
+        page.insert_image(SIGNATURE_RECT, pixmap=_signature_pixmap(signature_bytes), keep_proportion=True)
 
         doc.bake()
         return doc.tobytes(garbage=3, deflate=True)

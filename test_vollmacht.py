@@ -17,6 +17,8 @@ def test_parse_internal_number():
     assert vollmacht.parse_internal_number("1850 - Freigabe.PDF") == "1850"
     assert vollmacht.parse_internal_number("/tmp/1843 - Freigabe.pdf") == "1843"
     assert vollmacht.parse_internal_number("Freigabe.pdf") is None
+    assert vollmacht.parse_internal_number("Freigabe_1850.pdf") == "1850"
+    assert vollmacht.parse_internal_number("Freigabe 1846 BMW.PDF") == "1846"
 
 
 def test_format_hersteller_typ():
@@ -79,3 +81,10 @@ def test_build_vollmacht_is_flat_and_filled():
                          "Reginawerk 4", "82275 Emmering", "Hess Fahrzeuglogistik", "28.11.2026"]:
             assert expected in text
         assert page.get_images()
+
+
+def test_signature_without_alpha_gets_transparent_background():
+    pix = vollmacht._signature_pixmap(_signature_png(alpha=False))
+    assert pix.alpha
+    assert pix.pixel(0, 0)[3] == 0       # weißes Papier -> transparent
+    assert pix.pixel(50, 35)[3] > 150    # Tinte -> deckend
