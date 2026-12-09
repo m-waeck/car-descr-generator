@@ -44,6 +44,36 @@ def add_new_document(conn_str, db, collection_name, doc):
         # Add a new document
         collection.insert_one(doc)
 
+SETTINGS_COLL = "settings"
+SIGNATURE_ID = "vollmacht_signature"
+
+
+def get_signature(conn_str):
+    """Gespeicherte Unterschrift (PNG-Bytes) oder None."""
+    client = connect_to_mongodb(conn_str)
+    if client:
+        doc = client[DB][SETTINGS_COLL].find_one({"_id": SIGNATURE_ID})
+        if doc:
+            return bytes(doc["png"])
+    return None
+
+
+def save_signature(conn_str, png_bytes):
+    client = connect_to_mongodb(conn_str)
+    if client:
+        client[DB][SETTINGS_COLL].replace_one(
+            {"_id": SIGNATURE_ID},
+            {"_id": SIGNATURE_ID, "png": png_bytes, "updated": datetime.now()},
+            upsert=True,
+        )
+
+
+def delete_signature(conn_str):
+    client = connect_to_mongodb(conn_str)
+    if client:
+        client[DB][SETTINGS_COLL].delete_one({"_id": SIGNATURE_ID})
+
+
 def save_features(conn_str, car_id, raw_text, categorized_features, all_features, ai_model):
     """
     Save extracted features to MongoDB.

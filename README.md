@@ -20,8 +20,10 @@ A Streamlit web application that leverages MongoDB and LLMs to generate descript
 - Upload a vehicle release (Freigabe) as PDF; GPT-4o extracts vehicle and pickup data (vision fallback for scanned PDFs)
 - Internal number is taken from the file name (e.g. `1850 - Freigabe.pdf`), color is optional
 - Review/edit the extracted data, choose the carrier (Spedition) and date
-- Upload a signature (PNG, white background is made transparent) and download the filled, flattened Vollmacht
-- Template: `templates/Abholvollmacht_vorlage.pdf`; nothing is stored
+- Tab is password-protected (`[vollmacht] password` in secrets)
+- Signature (PNG, white background is made transparent) can be saved in MongoDB (collection `settings`) and is reused across sessions
+- Download the filled, flattened Vollmacht
+- Template: `templates/Abholvollmacht_vorlage.pdf`; only the signature is stored
 
 ## Setup
 
@@ -63,6 +65,9 @@ key = "your-mistral-api-key"
 
 [deepseek]
 key = "your-deepseek-api-key"
+
+[vollmacht]
+password = "your-vollmacht-password"
 ```
 
 ### Running the Application

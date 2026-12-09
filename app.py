@@ -1,4 +1,5 @@
 # app.py
+import hmac
 import streamlit as st
 from pymongo import MongoClient
 from datetime import datetime
@@ -8,7 +9,7 @@ import seaborn as sns
 
 # Import our new modules
 from feature_extraction import extract_features, verify_features
-from db_operations import fetch_items, add_new_document
+from db_operations import fetch_items, add_new_document, get_signature, save_signature, delete_signature
 from openai_api import get_json_response
 import vollmacht
 
@@ -298,13 +299,62 @@ def main():
         render_vollmacht_tab()
 
 
+def check_vollmacht_password():
+    """Passwortschutz für den Vollmacht-Tab; True, wenn angemeldet."""
+    if st.session_state.get("vm_auth"):
+        return True
+    expected = st.secrets.get("vollmacht", {}).get("password")
+    if not expected:
+        st.error("Kein Passwort konfiguriert (secrets: [vollmacht] password).")
+        return False
+    with st.form("vm_login"):
+        password = st.text_input("Passwort", type="password")
+        if st.form_submit_button("Anmelden"):
+            if hmac.compare_digest(password.encode(), str(expected).encode()):
+                st.session_state["vm_auth"] = True
+                st.rerun()
+            st.error("Falsches Passwort.")
+    return False
+
+
+def render_signature_section():
+    """Gespeicherte Unterschrift anzeigen/ersetzen/löschen; gibt die zu verwendenden PNG-Bytes zurück."""
+    if "vm_sig" not in st.session_state:
+        st.session_state["vm_sig"] = get_signature(CONN_STR)
+    saved = st.session_state["vm_sig"]
+
+    with st.expander("Unterschrift", expanded=saved is None):
+        if saved:
+            st.image(saved, caption="Gespeicherte Unterschrift", width=250)
+            if st.button("Gespeicherte Unterschrift löschen"):
+                delete_signature(CONN_STR)
+                st.session_state["vm_sig"] = None
+                st.rerun()
+        else:
+            st.info("Noch keine Unterschrift gespeichert.")
+
+        upload = st.file_uploader("Neue Unterschrift (PNG)", type=["png"], key="vm_signatur")
+        if upload is not None and st.button("Unterschrift speichern"):
+            save_signature(CONN_STR, upload.getvalue())
+            st.session_state["vm_sig"] = upload.getvalue()
+            st.success("Unterschrift gespeichert.")
+
+    return upload.getvalue() if upload is not None else saved
+
+
 def render_vollmacht_tab():
     st.title("Abholvollmacht aus Freigabe erstellen")
+    if not check_vollmacht_password():
+        return
+    if st.button("Abmelden"):
+        st.session_state.pop("vm_auth", None)
+        st.rerun()
+
     st.write("Freigabe als PDF hochladen, die KI liest die Fahrzeug- und Abholdaten aus. "
              "Nach Prüfung wird die Vollmacht ausgefüllt, unterschrieben und kann heruntergeladen werden.")
 
+    signatur = render_signature_section()
     freigabe = st.file_uploader("Freigabe (PDF)", type=["pdf"], key="vm_freigabe")
-    signatur = st.file_uploader("Unterschrift (PNG)", type=["png"], key="vm_signatur")
 
     if freigabe is None:
         st.session_state.pop("vm_source", None)
@@ -315,16 +365,29 @@ def render_vollmacht_tab():
     if st.session_state.get("vm_source") != source_id:
         st.session_state["vm_source"] = source_id
         st.session_state["vm_extracted"] = False
+        st.session_state.pop("vm_error", None)
         st.session_state.pop("vm_pdf", None)
 
-    if st.button("Daten auslesen"):
+    if signatur is None:
+        st.info("Bitte eine Unterschrift hochladen oder speichern – danach wird die Freigabe automatisch ausgelesen.")
+        return
+
+    # Fehlgeschlagenes Auslesen nicht bei jedem Rerun wiederholen, sondern nur auf Knopfdruck
+    if st.session_state.get("vm_error"):
+        st.error(f"Auslesen fehlgeschlagen: {st.session_state['vm_error']}")
+        if not st.button("Erneut versuchen"):
+            return
+        st.session_state.pop("vm_error", None)
+
+    # Automatisch auslesen, sobald Freigabe und Unterschrift vorhanden sind (einmal pro Freigabe)
+    if not st.session_state.get("vm_extracted"):
         with st.spinner("Lese Freigabe aus..."):
             try:
                 data, used_vision = vollmacht.extract_vollmacht_data(
                     freigabe.getvalue(), get_json_response, st.secrets['openai']['key'], OPENAI_MODEL_EXTRACTION)
             except Exception as e:
-                st.error(f"Auslesen fehlgeschlagen: {e}")
-                return
+                st.session_state["vm_error"] = str(e)
+                st.rerun()
         for key, value in data.items():
             st.session_state[f"vm_{key}"] = value
         # Erst hier setzen: Streamlit verwirft Werte von Widgets, die in einem Lauf nicht angezeigt wurden
@@ -360,7 +423,7 @@ def render_vollmacht_tab():
         if not nummer.strip():
             st.error("Bitte die interne Nr. eintragen.")
         elif signatur is None:
-            st.error("Bitte eine Unterschrift (PNG) hochladen.")
+            st.error("Bitte eine Unterschrift (PNG) hochladen oder speichern.")
         else:
             st.session_state["vm_pdf"] = vollmacht.build_vollmacht(
                 hersteller_typ=vollmacht.format_hersteller_typ(nummer, hersteller_typ, farbe),
@@ -370,7 +433,7 @@ def render_vollmacht_tab():
                 plz_ort=plz_ort.strip(),
                 spedition=spedition,
                 datum=datum.strftime("%d.%m.%Y"),
-                signature_bytes=signatur.getvalue(),
+                signature_bytes=signatur,
             )
             st.session_state["vm_pdf_name"] = f"{nummer.strip()} - Abholvollmacht.pdf"
 
